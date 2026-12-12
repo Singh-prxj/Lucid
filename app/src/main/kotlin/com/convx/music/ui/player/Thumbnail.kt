@@ -709,7 +709,7 @@ private fun ThumbnailItem(
                 .fullArtworkMorphTarget(
                     cornerRadiusPx = with(artworkDensity) {
                         when (artworkStyle) {
-                            PlayerArtworkStyle.CARD -> dimensions.cornerRadius.toPx()
+                            PlayerArtworkStyle.CARD, PlayerArtworkStyle.CASSETTE -> dimensions.cornerRadius.toPx()
                             else -> dimensions.thumbnailSize.toPx() / 2f
                         }
                     },
@@ -735,12 +735,27 @@ private fun ThumbnailItem(
                 }
 
                 val crossfadeDurationMs by playerConnection.crossfadeDurationMs.collectAsStateWithLifecycle()
-                ThumbnailImage(
-                    artworkUri = artworkUriToUse?.resize(1200, 1200),
-                    cropArtwork = cropAlbumArt,
-                    crossfadeMillis = crossfadeDurationMs.takeIf { isCurrentItem && it > 0 }?.toInt() ?: 200,
-                    contentKey = item.mediaId,
-                )
+                if (artworkStyle == PlayerArtworkStyle.CASSETTE) {
+                    LucidCassette(
+                        artworkUri = artworkUriToUse?.resize(600, 600),
+                        title = item.mediaMetadata.title?.toString().orEmpty(),
+                        artist = item.mediaMetadata.artist?.toString().orEmpty(),
+                        live = isCurrentItem,
+                        isPlaying = isPlaying && isCurrentItem,
+                        positionMs = { playerConnection.player.currentPosition },
+                        durationMs = { playerConnection.player.duration },
+                        modifier = Modifier
+                            .fillMaxWidth(0.94f)
+                            .align(Alignment.Center),
+                    )
+                } else {
+                    ThumbnailImage(
+                        artworkUri = artworkUriToUse?.resize(1200, 1200),
+                        cropArtwork = cropAlbumArt,
+                        crossfadeMillis = crossfadeDurationMs.takeIf { isCurrentItem && it > 0 }?.toInt() ?: 200,
+                        contentKey = item.mediaId,
+                    )
+                }
             }
             
             coverStyle.Decoration(Modifier.fillMaxSize())

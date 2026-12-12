@@ -269,6 +269,7 @@ fun PlayerThemeScreen(
                                 PlayerArtworkStyle.CARD -> stringResource(R.string.player_theme_card)
                                 PlayerArtworkStyle.VINYL -> stringResource(R.string.player_theme_vinyl)
                                 PlayerArtworkStyle.CLOVER -> stringResource(R.string.player_theme_clover)
+                                PlayerArtworkStyle.CASSETTE -> stringResource(R.string.player_theme_cassette)
                             },
                             selected = artworkStyle == style,
                             onClick = { onArtworkStyleChange(style) },
@@ -933,7 +934,7 @@ private fun PlayerPreview(
         val previewShape = if (background == PlayerBackgroundStyle.APPLE_MUSIC) {
             RoundedCornerShape(0.dp)
         } else when (artworkStyle) {
-            PlayerArtworkStyle.CARD -> ContinuousRoundedRectangle(10.dp)
+            PlayerArtworkStyle.CARD, PlayerArtworkStyle.CASSETTE -> ContinuousRoundedRectangle(10.dp)
             else -> CircleShape
         }
         Box(

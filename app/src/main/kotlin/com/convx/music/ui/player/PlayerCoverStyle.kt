@@ -107,10 +107,22 @@ internal object CloverCoverStyle : PlayerCoverStyle {
     override fun Decoration(modifier: Modifier) = Unit
 }
 
+internal object CassetteCoverStyle : PlayerCoverStyle {
+    override val morph = CoverMorph.FADE
+    override val spins = false
+    override val artSpinsWithShape = true
+    @Composable
+    override fun shape(cornerRadius: Dp): Shape = ContinuousRoundedRectangle(cornerRadius)
+
+    @Composable
+    override fun Decoration(modifier: Modifier) = Unit
+}
+
 internal fun PlayerArtworkStyle.coverStyle(): PlayerCoverStyle = when (this) {
     PlayerArtworkStyle.CARD -> CardCoverStyle
     PlayerArtworkStyle.VINYL -> VinylCoverStyle
     PlayerArtworkStyle.CLOVER -> CloverCoverStyle
+    PlayerArtworkStyle.CASSETTE -> CassetteCoverStyle
 }
 
 /** Joins the cover to the page header only for styles that travel; the others dissolve in place. */

@@ -603,6 +603,7 @@ enum class PlayerArtworkStyle {
     CARD,
     VINYL,
     CLOVER,
+    CASSETTE,
 }
 
 val PlayerArtworkStyleKey = stringPreferencesKey("playerArtworkStyle")

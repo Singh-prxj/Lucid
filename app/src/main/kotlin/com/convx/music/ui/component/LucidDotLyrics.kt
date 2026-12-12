@@ -1,12 +1,15 @@
 /*
- * Kinetic, Cascade and Fade lyric styles.
- * Ported from Dot Play (github.com/ansh-logics/Dot-Play, MIT): src/immersive/KineticLyrics.tsx,
- * CascadeLyrics.tsx and FadeLyrics.tsx. Everything is a pure function of song time, read inside
- * graphicsLayer blocks, so the screen only recomposes when the word or line changes.
+ * Kinetic, Cascade and Fade lyric styles, with Dot Play's moods.
+ * Ported from Dot Play (github.com/ansh-logics/Dot-Play, MIT): src/immersive/KineticLyrics.tsx and
+ * .css, CascadeLyrics.tsx and .css, FadeLyrics.tsx and .css, src/lib/songMood.ts.
+ * Everything is a pure function of song time, read inside graphicsLayer blocks, so the screen only
+ * recomposes when the word or the line changes.
  */
 package com.convx.music.ui.component
 
+import android.graphics.Typeface
 import android.os.Build
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -18,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.DoubleState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -30,6 +34,9 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.GraphicsLayerScope
@@ -37,25 +44,127 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
+import com.convx.music.R
+import com.convx.music.constants.VisualizerDelayKey
+import com.convx.music.constants.VisualizerEnabledKey
 import com.convx.music.lyrics.LyricsEntry
+import com.convx.music.playback.audio.LiveSpectrum
+import com.convx.music.utils.rememberPreference
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
 
+// ------------------------------------------------------------------ moods
+
+/**
+ * Dot Play's mood presets (songMood.ts). The fonts are the nearest ones Android already has:
+ * Dot Play's own faces (Anton, Cormorant, Unbounded and so on) are loaded from Google Fonts there
+ * and are not bundled here.
+ */
+enum class DotMoodId { HIPHOP, ROMANTIC, ROCK, POP, ELECTRONIC, INDIE, DESI, SUFI }
+
+class DotMood(
+    val id: DotMoodId,
+    val weight: FontWeight,
+    val heavy: FontWeight,
+    val italic: Boolean,
+    val upper: Boolean,
+    val tracking: Float, // em
+    val motion: Double,
+    val entrances: List<DpEntrance>,
+    val layouts: List<DpLayout>?,
+    val glow: Boolean,
+    val halftone: Boolean,
+    val condensed: Boolean,
+)
+
+object DotMoods {
+    private val all = mapOf(
+        DotMoodId.HIPHOP to DotMood(
+            DotMoodId.HIPHOP, FontWeight.Normal, FontWeight.Normal, false, true, 0.01f, 0.8,
+            listOf(DpEntrance.CUT, DpEntrance.SLAM, DpEntrance.STRETCH, DpEntrance.ZOOM, DpEntrance.DROP),
+            listOf(DpLayout.HERO, DpLayout.SIDE, DpLayout.STACK), false, false, true,
+        ),
+        DotMoodId.ROMANTIC to DotMood(
+            DotMoodId.ROMANTIC, FontWeight.Medium, FontWeight.SemiBold, true, false, -0.01f, 0.35,
+            listOf(DpEntrance.SOFT, DpEntrance.RISE, DpEntrance.FLIP),
+            listOf(DpLayout.STACK), true, false, false,
+        ),
+        DotMoodId.ROCK to DotMood(
+            DotMoodId.ROCK, FontWeight.Normal, FontWeight.Normal, false, true, -0.02f, 0.7,
+            listOf(DpEntrance.SLAM, DpEntrance.PUNCH, DpEntrance.DROP, DpEntrance.SKEW, DpEntrance.CUT),
+            listOf(DpLayout.HERO, DpLayout.STAIR, DpLayout.STACK), false, true, true,
+        ),
+        DotMoodId.POP to DotMood(
+            DotMoodId.POP, FontWeight.SemiBold, FontWeight.Black, false, false, -0.02f, 0.6,
+            listOf(DpEntrance.PUNCH, DpEntrance.RISE, DpEntrance.ZOOM, DpEntrance.DROP, DpEntrance.FLIP),
+            null, false, false, false,
+        ),
+        DotMoodId.ELECTRONIC to DotMood(
+            DotMoodId.ELECTRONIC, FontWeight.Medium, FontWeight.ExtraBold, false, true, 0.04f, 0.6,
+            listOf(DpEntrance.CUT, DpEntrance.STRETCH, DpEntrance.SKEW, DpEntrance.ZOOM),
+            listOf(DpLayout.SPLIT, DpLayout.STAIR, DpLayout.STACK), true, false, false,
+        ),
+        DotMoodId.INDIE to DotMood(
+            DotMoodId.INDIE, FontWeight.Normal, FontWeight.Bold, false, false, 0f, 0.3,
+            listOf(DpEntrance.SOFT, DpEntrance.RISE, DpEntrance.CUT),
+            listOf(DpLayout.LADDER, DpLayout.STACK), false, false, false,
+        ),
+        DotMoodId.DESI to DotMood(
+            DotMoodId.DESI, FontWeight.Normal, FontWeight.Normal, false, false, 0f, 0.55,
+            listOf(DpEntrance.PUNCH, DpEntrance.RISE, DpEntrance.ZOOM, DpEntrance.DROP, DpEntrance.SLAM),
+            null, false, false, false,
+        ),
+        DotMoodId.SUFI to DotMood(
+            DotMoodId.SUFI, FontWeight.Normal, FontWeight.Normal, false, false, 0f, 0.2,
+            listOf(DpEntrance.SOFT, DpEntrance.RISE),
+            listOf(DpLayout.STACK), true, false, false,
+        ),
+    )
+
+    operator fun get(id: DotMoodId): DotMood = all.getValue(id)
+
+    /** A mood from lyric delivery speed and script, as songMood.ts does when no genre tag matches. */
+    fun fromWords(words: List<DpWord>): DotMood {
+        if (words.isEmpty()) return get(DotMoodId.POP)
+        val indic = words.count { DotK.isIndic(it.text) }
+        if (indic * 2 > words.size) return get(DotMoodId.DESI)
+        val span = words.last().end - words.first().start
+        if (span <= 0) return get(DotMoodId.POP)
+        val rate = words.size / span
+        return get(if (rate >= 2.8) DotMoodId.HIPHOP else if (rate < 1.3) DotMoodId.ROMANTIC else DotMoodId.POP)
+    }
+}
+
+/** The nearest Android font for a mood's face. */
+@Composable
+private fun rememberMoodFamily(id: DotMoodId): FontFamily = remember(id) {
+    when (id) {
+        DotMoodId.HIPHOP -> FontFamily(Typeface.create("sans-serif-condensed", Typeface.BOLD))
+        DotMoodId.ROCK -> FontFamily(Typeface.create("sans-serif-black", Typeface.NORMAL))
+        DotMoodId.ELECTRONIC -> FontFamily(Typeface.create("sans-serif-medium", Typeface.NORMAL))
+        DotMoodId.POP -> FontFamily(Font(R.font.outfit))
+        DotMoodId.INDIE -> FontFamily.Monospace
+        DotMoodId.ROMANTIC, DotMoodId.DESI, DotMoodId.SUFI -> FontFamily.Serif
+    }
+}
+
 // ------------------------------------------------------------------ shared
 
-class DpModel(val words: List<DpWord>, val track: DpTrack) {
+class DpModel(val words: List<DpWord>, val track: DpTrack, val mood: DotMood) {
     val cube: DotK.CubeTrack by lazy { DotK.buildCube(words, track) }
 
     companion object {
@@ -63,7 +172,9 @@ class DpModel(val words: List<DpWord>, val track: DpTrack) {
             val sorted = lines.sortedBy { it.time }
             val hasWords = sorted.any { !it.words.isNullOrEmpty() }
             val words = if (hasWords) DotK.buildWords(sorted) else DotK.buildLineUnits(sorted)
-            return DpModel(words, DotK.buildTrack(words))
+            val mood = DotMoods.fromWords(words)
+            val track = DotK.buildTrack(words, DotOptions(mood.motion, mood.entrances, mood.layouts))
+            return DpModel(words, track, mood)
         }
     }
 }
@@ -80,6 +191,48 @@ private fun rememberDpClock(positionMs: () -> Long): DoubleState {
     return state
 }
 
+/** The live beat, from Lucid's own audio spectrum. It only runs when the live visualizer is turned on. */
+class DotBeat(val pulse: DoubleState, val bass: DoubleState, val live: DoubleState)
+
+@Composable
+private fun rememberDotBeat(): DotBeat {
+    val (enabled) = rememberPreference(VisualizerEnabledKey, defaultValue = false)
+    val (delayMs) = rememberPreference(VisualizerDelayKey, defaultValue = 220f)
+    val pulse = remember { mutableDoubleStateOf(0.0) }
+    val bass = remember { mutableDoubleStateOf(0.0) }
+    val live = remember { mutableDoubleStateOf(0.0) }
+    if (enabled) {
+        DisposableEffect(Unit) {
+            LiveSpectrum.active = true
+            onDispose { LiveSpectrum.active = false }
+        }
+        LaunchedEffect(delayMs) {
+            val frame = FloatArray(LiveSpectrum.BANDS)
+            var smooth = 0.0
+            var lastHit = 0L
+            var heard = 0L
+            while (true) {
+                withFrameNanos { now ->
+                    LiveSpectrum.sample(delayMs.toLong(), frame)
+                    val low = (frame[0] + frame[1] + frame[2]) / 3.0
+                    smooth = smooth * 0.92 + low * 0.08
+                    if (low > 0.03) heard = now
+                    // a kick: well above the running bass level, not more than ~5 times a second
+                    if (low - smooth > 0.12 && now - lastHit > 180_000_000L) {
+                        pulse.doubleValue = 1.0
+                        lastHit = now
+                    } else {
+                        pulse.doubleValue *= 0.86
+                    }
+                    bass.doubleValue = smooth.coerceIn(0.0, 1.0)
+                    live.doubleValue = if (now - heard < 1_500_000_000L) 1.0 else 0.0
+                }
+            }
+        }
+    }
+    return remember { DotBeat(pulse, bass, live) }
+}
+
 private fun clamp01(v: Double) = DotK.clamp(v, 0.0, 1.0)
 private fun easeOut(p: Double) = 1 - (1 - p).pow(3)
 private fun easeOutBack(p: Double): Double {
@@ -87,6 +240,11 @@ private fun easeOutBack(p: Double): Double {
     val c3 = c1 + 1
     return 1 + c3 * (p - 1).pow(3) + c1 * (p - 1).pow(2)
 }
+
+private val EASE_EXPO = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
+private val EASE_IN = CubicBezierEasing(0.55f, 0f, 1f, 0.45f)
+private val EASE_SETTLE = CubicBezierEasing(0.2f, 0.8f, 0.3f, 1f)
+private val EASE_CARD_OUT = CubicBezierEasing(0.5f, 0f, 1f, 0.6f)
 
 // ------------------------------------------------------------------ FADE
 
@@ -96,7 +254,8 @@ private val FADE_SCRIPT = FontFamily.Cursive
 /**
  * Fade style: a few words at a time, always centred, no camera. A cursive focal word, serif italics
  * for the rest and small tracked capitals for filler words. Each word fades in from soft to sharp;
- * the old card drifts up and blurs away as the next one arrives.
+ * the old card drifts up and blurs away as the next one arrives. The sung word's glow breathes with
+ * the bass when the live visualizer is on.
  */
 @Composable
 fun DotFadeLyrics(
@@ -109,7 +268,9 @@ fun DotFadeLyrics(
     val model = remember(lines) { DpModel.of(lines) }
     if (model.words.isEmpty()) return
     val time = rememberDpClock(positionMs)
+    val beat = rememberDotBeat()
     val active by remember(model) { derivedStateOf { DotK.leadIndex(model.track, time.doubleValue) } }
+    val breath by remember(beat) { derivedStateOf { (beat.bass.doubleValue * 4).roundToInt() / 4f } }
     val track = model.track
 
     BoxWithConstraints(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -122,9 +283,9 @@ fun DotFadeLyrics(
             val afterBreak = prev != null && model.words[card.from].start - model.words[prev.to].end >= DotK.BREAK_MIN_S
             if (prev != null && !afterBreak) {
                 val outStart = model.words[card.from].start - track.motion[card.from].lead
-                FadeCard(model, ci - 1, active, true, outStart, time, vmin, wPx, ink, accent)
+                FadeCard(model, ci - 1, active, true, outStart, time, vmin, wPx, ink, accent, breath)
             }
-            FadeCard(model, ci, active, false, 0.0, time, vmin, wPx, ink, accent)
+            FadeCard(model, ci, active, false, 0.0, time, vmin, wPx, ink, accent, breath)
         }
     }
 }
@@ -132,7 +293,7 @@ fun DotFadeLyrics(
 @Composable
 private fun FadeCard(
     model: DpModel, ci: Int, active: Int, out: Boolean, outStart: Double, time: DoubleState,
-    vmin: Float, wPx: Float, ink: Color, accent: Color,
+    vmin: Float, wPx: Float, ink: Color, accent: Color, breath: Float,
 ) {
     val card = model.track.cards[ci]
     val density = LocalDensity.current
@@ -175,7 +336,7 @@ private fun FadeCard(
                         fontSize = with(density) { sizePx.toSp() },
                         letterSpacing = if (row.tier == 2 && !indic) 0.32.em else 0.em,
                         color = if (row.tier == 2) ink.copy(alpha = ink.alpha * 0.78f) else ink,
-                        shadow = if (glow) Shadow(accent, Offset.Zero, 1.6f * vmin) else null,
+                        shadow = if (glow) Shadow(accent, Offset.Zero, (1.6f + 1.4f * breath) * vmin) else null,
                     )
                     Text(
                         text = if (row.tier == 2 && !indic) word.text.uppercase() else word.text,
@@ -217,7 +378,7 @@ private fun turnStart(cube: DotK.CubeTrack, li: Int): Double {
     return line.start - min(line.turn, gap)
 }
 
-private val TURN_EASING = androidx.compose.animation.core.CubicBezierEasing(0.3f, 0.8f, 0.3f, 1f)
+private val TURN_EASING = CubicBezierEasing(0.3f, 0.8f, 0.3f, 1f)
 
 private const val FRONT = 0
 private const val SIDE = 1
@@ -226,6 +387,7 @@ private const val GONE = 2
 /**
  * Cascade style: each lyric line is a face of a cube that twists line by line. The line being sung
  * faces the front; the line before it hangs beside it, folded back about the edge they share.
+ * Words arrive letter by letter. The hero word is hollow with a small handwritten copy.
  */
 @Composable
 fun DotCascadeLyrics(
@@ -239,6 +401,7 @@ fun DotCascadeLyrics(
     val model = remember(lines) { DpModel.of(lines) }
     if (model.words.isEmpty()) return
     val cube = model.cube
+    val moodFont = rememberMoodFamily(model.mood.id)
     val time = rememberDpClock(positionMs)
     val active by remember(model) { derivedStateOf { DotK.leadIndex(model.track, time.doubleValue) } }
     val face by remember(model) { derivedStateOf { DotK.cubeFaceAt(cube, active, time.doubleValue) } }
@@ -258,9 +421,9 @@ fun DotCascadeLyrics(
                     .offset { IntOffset((0.56f * w - side / 2).roundToInt(), (0.58f * h - side / 2).roundToInt()) }
                     .size(with(density) { side.toDp() }),
             ) {
-                if (hasGone) CubeFace(model, li - 2, GONE, li, time, active, side, fontFamily, ink, accent)
-                if (hasPrev) CubeFace(model, li - 1, SIDE, li, time, active, side, fontFamily, ink, accent)
-                CubeFace(model, li, FRONT, li, time, active, side, fontFamily, ink, accent)
+                if (hasGone) CubeFace(model, li - 2, GONE, li, time, active, side, moodFont, ink, accent)
+                if (hasPrev) CubeFace(model, li - 1, SIDE, li, time, active, side, moodFont, ink, accent)
+                CubeFace(model, li, FRONT, li, time, active, side, moodFont, ink, accent)
             }
         }
     }
@@ -284,15 +447,16 @@ private fun CubeFace(
         cube.lines[front].start - cube.lines[front - 1].end < DotK.BREAK_MIN_S
     val pivot = TransformOrigin(0.5f + 0.5f * step.first, 0.5f + 0.5f * step.second)
 
-    // The face's own send-off edge for the text: the one shared with the next line
+    // The face's text sits in its top left corner while sung; once it has left it sits against the
+    // edge it shares with the next line, so the two read as joined.
     val out = stepOf(outOf(k))
     val atEdge = state != FRONT
     val xAlign = if (atEdge && out.first != 0) 1f else -1f
     val yAlign = if (atEdge && out.second != 0) 1f else -1f
 
     val sizes = line.rows.map { r ->
-        val max = when (r.row.tier) { 0 -> 20f; 1 -> 10f; else -> 4.6f } * vmin
-        min(max, (0.9f * side) / (r.row.chars.toFloat() * 0.56f))
+        val cap = when (r.row.tier) { 0 -> 20f; 1 -> 10f; else -> 4.6f } * vmin
+        min(cap, (0.9f * side) / (r.row.chars.toFloat() * 0.56f))
     }
     val tall = sizes.sumOf { (it * 1.05f).toDouble() }.toFloat()
     val fit = min(1f, (0.88f * side) / tall)
@@ -362,15 +526,36 @@ private fun CubeFace(
                     val shown = if (state == FRONT) active else Int.MAX_VALUE
                     Row(horizontalArrangement = Arrangement.spacedBy(with(density) { (sizePx * 0.26f).toDp() })) {
                         for (i in cr.row.from..cr.row.to) {
-                            CascadeWord(
-                                model, i, cr, sizePx, shown, state == FRONT, time, fontFamily, ink, accent,
-                            )
+                            CascadeWord(model, i, cr, sizePx, shown, state == FRONT, time, fontFamily, ink, accent)
                         }
                     }
                 }
             }
         }
     }
+}
+
+// Shaped scripts join their letters, so splitting them would break the shapes: those words arrive whole.
+private fun isShaped(text: String): Boolean = text.any {
+    it.code in 0x0590..0x08FF || it.code in 0x0900..0x0DFF || it.code in 0x0E00..0x109F || it.code in 0x1780..0x17FF
+}
+
+/** Visible letters: a combining mark stays with the letter before it. */
+private fun splitLetters(text: String): List<String> {
+    if (isShaped(text)) return listOf(text)
+    val out = ArrayList<String>()
+    var i = 0
+    while (i < text.length) {
+        val cp = text.codePointAt(i)
+        val len = Character.charCount(cp)
+        val piece = text.substring(i, i + len)
+        val type = Character.getType(cp)
+        val mark = type == Character.NON_SPACING_MARK.toInt() || type == Character.ENCLOSING_MARK.toInt() ||
+            type == Character.COMBINING_SPACING_MARK.toInt() || cp == 0x200D || cp in 0xFE00..0xFE0F
+        if (mark && out.isNotEmpty()) out[out.lastIndex] = out.last() + piece else out += piece
+        i += len
+    }
+    return out
 }
 
 @Composable
@@ -384,7 +569,7 @@ private fun CascadeWord(
     val hero = i == cr.hero
     val indic = DotK.isIndic(word.text)
     val tier = cr.row.tier
-    val style = TextStyle(
+    val base = TextStyle(
         fontFamily = fontFamily,
         fontWeight = if (tier == 0 || cr.row.heavy) FontWeight.Black else FontWeight.Bold,
         fontSize = with(density) { sizePx.toSp() },
@@ -392,116 +577,138 @@ private fun CascadeWord(
         color = if (tier == 2) ink.copy(alpha = ink.alpha * 0.75f) else ink,
         shadow = Shadow(ink.copy(alpha = 0.28f), Offset.Zero, sizePx * 0.35f),
     )
+    val style = if (hero) base.copy(color = accent, drawStyle = Stroke(width = sizePx * 0.035f), shadow = null) else base
+    val popping = live && i == active
+    val letters = remember(word.text) { splitLetters(word.text) }
+    // The word starts `lead` before it is sung; its letters pop in across that lead and a moment more.
+    val letterStep = DotK.clamp((lead + 0.05) / letters.size, 0.006, 0.035)
+
     Box(
-        Modifier.graphicsLayer {
-            if (i > active) {
-                alpha = 0f
-            } else if (live && i == active) {
-                // pops in dim, low and tilted, then settles
-                val p = clamp01((time.doubleValue - (word.start - lead)) / 0.2)
-                val e = easeOut(p).toFloat()
-                alpha = 0.4f + 0.6f * e
-                translationY = (1f - e) * 0.35f * sizePx
-                rotationZ = -14f * (1f - e)
-                val s = 0.8f + 0.2f * e
-                scaleX = s
-                scaleY = s
-            }
-        },
+        Modifier.graphicsLayer { if (i > active) alpha = 0f },
     ) {
-        if (hero) {
-            Text(
-                text = word.text,
-                style = style.copy(
-                    color = accent,
-                    drawStyle = Stroke(width = sizePx * 0.035f),
-                    shadow = null,
-                ),
-                maxLines = 1,
-                softWrap = false,
-            )
-            if (!indic) {
-                Text(
-                    text = word.text,
-                    style = TextStyle(
-                        fontFamily = FontFamily.Cursive,
-                        fontSize = with(density) { (sizePx * 0.3f).toSp() },
-                        color = accent,
-                    ),
-                    maxLines = 1,
-                    softWrap = false,
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .offset { IntOffset((sizePx * 0.2f).roundToInt(), (sizePx * 0.3f).roundToInt()) }
-                        .graphicsLayer { rotationZ = -8f },
-                )
+        if (popping && letters.size > 1) {
+            Row {
+                letters.forEachIndexed { k, ch ->
+                    Text(
+                        text = ch,
+                        style = style,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.graphicsLayer {
+                            // pops in dim, low and tilted, then turns bright and settles
+                            val p = clamp01((time.doubleValue - (word.start - lead + k * letterStep)) / 0.16)
+                            val e = easeOut(p).toFloat()
+                            alpha = if (hero) 0.4f + 0.6f * min(1f, e / 0.35f) else 0.4f + 0.6f * min(1f, e / 0.35f)
+                            translationY = (1f - e) * 0.35f * sizePx
+                            rotationZ = -14f * (1f - e)
+                            val s = 0.8f + 0.2f * e
+                            scaleX = s
+                            scaleY = s
+                        },
+                    )
+                }
             }
         } else {
             Text(text = word.text, style = style, maxLines = 1, softWrap = false)
+        }
+        if (hero && !indic && (i <= active)) {
+            Text(
+                text = word.text,
+                style = TextStyle(
+                    fontFamily = FontFamily.Cursive,
+                    fontSize = with(density) { (sizePx * 0.3f).toSp() },
+                    color = accent,
+                ),
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .offset { IntOffset((sizePx * 0.2f).roundToInt(), (sizePx * 0.3f).roundToInt()) }
+                    .graphicsLayer { rotationZ = -8f },
+            )
         }
     }
 }
 
 // ------------------------------------------------------------------ KINETIC
 
+/** Piecewise value over an entrance: from -> A (45%, ease in) -> B (70%, settle) -> 0 (settle). */
+private fun key(p: Double, from: Float, a: Float, b: Float, to: Float): Float {
+    val x = p.toFloat()
+    return when {
+        x >= 1f -> to
+        x < 0.45f -> from + (a - from) * EASE_IN.transform(x / 0.45f)
+        x < 0.70f -> a + (b - a) * EASE_SETTLE.transform((x - 0.45f) / 0.25f)
+        else -> b + (to - b) * EASE_SETTLE.transform((x - 0.70f) / 0.30f)
+    }
+}
+
+/** Dot Play's word entrances (kl-slam, kl-punch and so on), as keyframes over p = 0..1. */
 private fun GraphicsLayerScope.applyEntrance(e: DpEntrance, p: Double, dir: Int, sizePx: Float, dens: Float) {
-    val q = easeOut(p).toFloat()
     val pf = p.toFloat()
     when (e) {
         DpEntrance.CUT -> alpha = if (p > 0) 1f else 0f
         DpEntrance.SLAM -> {
-            val s = 1.7f - 0.7f * q
-            scaleX = s; scaleY = s
-            alpha = min(1f, pf * 4f)
+            translationX = dir * key(p, 0.6f, -0.035f, 0.012f, 0f) * sizePx
+            scaleX = key(p, 1.25f, 0.97f, 1.01f, 1f)
         }
         DpEntrance.PUNCH -> {
-            val s = 0.55f + 0.45f * easeOutBack(p).toFloat()
+            val s = key(p, 1.5f, 0.955f, 1.015f, 1f)
             scaleX = s; scaleY = s
-            alpha = min(1f, pf * 4f)
         }
         DpEntrance.RISE -> {
-            translationY = (1f - q) * 0.5f * sizePx
-            alpha = q
+            translationY = key(p, 1.05f, -0.05f, 0.015f, 0f) * sizePx * 0.9f
+            alpha = min(1f, pf * 4f)
         }
         DpEntrance.SNAP -> {
-            val s = 1f + 1.2f * (1f - q)
+            rotationZ = key(p, -8f, 1.2f, -0.4f, 0f)
+            val s = key(p, 1.3f, 0.965f, 1.01f, 1f)
             scaleX = s; scaleY = s
-            alpha = min(1f, pf * 3f)
         }
         DpEntrance.SOFT -> {
-            alpha = q
-            translationY = (1f - q) * 0.12f * sizePx
-        }
-        DpEntrance.DROP -> {
-            translationY = -(1f - q) * 0.7f * sizePx
-            alpha = min(1f, pf * 3f)
-        }
-        DpEntrance.ZOOM -> {
-            val s = 0.25f + 0.75f * q
+            val q = easeOut(p).toFloat()
+            alpha = 0.3f + 0.7f * min(1f, pf / 0.45f)
+            translationY = (1f - q) * 0.2f * sizePx
+            val s = 0.96f + 0.04f * q
             scaleX = s; scaleY = s
-            alpha = q
+        }
+        DpEntrance.DROP -> translationY = key(p, -0.7f, 0.05f, -0.015f, 0f) * sizePx
+        DpEntrance.ZOOM -> {
+            val s = key(p, 0.2f, 1.06f, 0.99f, 1f)
+            scaleX = s; scaleY = s
         }
         DpEntrance.SKEW -> {
-            rotationZ = dir * 10f * (1f - q)
-            translationX = dir * 0.3f * sizePx * (1f - q)
-            alpha = min(1f, pf * 4f)
+            // Compose has no skew, so the slant is approximated with a small tilt
+            translationX = dir * key(p, 0.5f, -0.03f, 0f, 0f) * sizePx
+            rotationZ = dir * -key(p, -24f, 3f, -1f, 0f) * 0.35f
         }
         DpEntrance.FLIP -> {
-            cameraDistance = 12f * dens
-            rotationX = 90f * (1f - q)
-            alpha = min(1f, pf * 3f)
+            cameraDistance = 600f * dens
+            transformOrigin = TransformOrigin(0.5f, 1f)
+            rotationX = -key(p, -90f, 8f, -2f, 0f)
         }
         DpEntrance.STRETCH -> {
-            scaleX = 2.2f - 1.2f * q
-            scaleY = 0.8f + 0.2f * q
-            alpha = min(1f, pf * 4f)
+            transformOrigin = TransformOrigin(0.5f, 1f)
+            scaleY = key(p, 0.05f, 1.07f, 0.985f, 1f)
+            scaleX = key(p, 1.3f, 0.97f, 1.005f, 1f)
+        }
+    }
+}
+
+/** Text that reads top to bottom, turned a quarter turn (kl-card[data-layout=side] hero row). */
+private fun Modifier.verticalText(flip: Boolean) = layout { measurable, _ ->
+    val p = measurable.measure(Constraints())
+    layout(p.height, p.width) {
+        p.placeWithLayer((p.height - p.width) / 2, (p.width - p.height) / 2) {
+            rotationZ = if (flip) 270f else 90f
         }
     }
 }
 
 /**
- * Kinetic style: a few words at a time, big, each arriving its own way on its onset, with a camera
- * that sways with the song's tempo and kicks on the focal word.
+ * Kinetic style (Dot Play's "Edit"): a few words at a time, big, each arriving its own way on its
+ * onset, with a camera that sways with the song's tempo and hits on the beat. The mood sets the
+ * face, case, motion and which entrances and layouts are used.
  */
 @Composable
 fun DotKineticLyrics(
@@ -515,7 +722,10 @@ fun DotKineticLyrics(
     val model = remember(lines) { DpModel.of(lines) }
     if (model.words.isEmpty()) return
     val track = model.track
+    val mood = model.mood
+    val moodFont = rememberMoodFamily(mood.id)
     val time = rememberDpClock(positionMs)
+    val beat = rememberDotBeat()
     val active by remember(model) { derivedStateOf { DotK.leadIndex(track, time.doubleValue) } }
     val density = LocalDensity.current
 
@@ -523,101 +733,334 @@ fun DotKineticLyrics(
         val w = constraints.maxWidth.toFloat()
         val h = constraints.maxHeight.toFloat()
         val vmin = min(w, h) / 100f
+        val vw = w / 100f
+        val vh = h / 100f
         val ci = if (active in 0 until track.n) track.cardOf[active] else -1
         if (ci >= 0) {
             val card = track.cards[ci]
+            val prevCard = if (ci > 0) track.cards[ci - 1] else null
+            val leaving = prevCard != null &&
+                model.words[card.from].start - model.words[prevCard.to].end < DotK.BREAK_MIN_S
+            val firstLead = track.motion[card.from].lead
+            val cardT0 = model.words[card.from].start - firstLead
+            val loud = if (mood.id == DotMoodId.HIPHOP) 1.3 else 1.0
+
+            // the camera: everything sits inside it; the back and echo layers counter-move for depth
             Box(
                 Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        val cam = DotK.cameraAt(track, time.doubleValue)
-                        translationX = (cam.x * 6.0 * vmin).toFloat()
-                        translationY = (cam.y * 1.5 * vmin).toFloat()
-                        rotationZ = (cam.tilt + cam.roll).toFloat()
-                        scaleX = cam.scale.toFloat()
-                        scaleY = cam.scale.toFloat()
-                    }
-                    .padding(horizontal = (6f * vmin / density.density).dp, vertical = (8f * vmin / density.density).dp),
-                contentAlignment = BiasAlignment((card.align - 1) * 0.0f, (card.shift - 1) * 0.5f),
+                        cameraDistance = 1200f * density.density
+                        val t = time.doubleValue
+                        val cam = DotK.cameraAt(track, t)
+                        var scale = cam.scale
+                        if (beat.live.doubleValue > 0.5) {
+                            scale += 0.04 * beat.pulse.doubleValue * track.amount * loud
+                        } else {
+                            scale += 0.03 * DotK.wordHit(track, t) * track.amount
+                        }
+                        translationX = (cam.x * 4.0 * vw).toFloat()
+                        translationY = (cam.y * vh).toFloat()
+                        rotationY = -cam.tilt.toFloat()
+                        rotationZ = cam.roll.toFloat()
+                        scaleX = scale.toFloat()
+                        scaleY = scale.toFloat()
+                    },
             ) {
-                // the back ghost: the focal (or longest) word, huge and faint
-                val ghost = model.words[card.ghost].text.uppercase()
-                val ghostSize = min(60f * vmin, 0.9f * w / (max(1, ghost.length) * 0.6f))
-                Text(
-                    text = ghost,
-                    style = TextStyle(
-                        fontFamily = fontFamily,
-                        fontWeight = FontWeight.Black,
-                        fontSize = with(density) { ghostSize.toSp() },
-                        color = ink.copy(alpha = ink.alpha * 0.06f),
-                    ),
-                    maxLines = 1,
-                    softWrap = false,
-                    modifier = Modifier.align(Alignment.Center),
-                )
-                val colAlign = when (card.align) {
-                    0 -> Alignment.Start
-                    2 -> Alignment.End
-                    else -> Alignment.CenterHorizontally
-                }
-                Column(
-                    horizontalAlignment = colAlign,
-                    verticalArrangement = Arrangement.spacedBy(with(density) { (1.2f * vmin).toDp() }),
-                    modifier = Modifier.graphicsLayer { if (card.tilt) rotationZ = -3f },
+                // back: texture and the ghost word
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { translationX = (-DotK.cameraAt(track, time.doubleValue).x * 3.0 * vw).toFloat() },
                 ) {
-                    card.rows.forEachIndexed { r, row ->
-                        val (maxV, k) = when (row.tier) {
-                            0 -> 26f to 0.6f
-                            1 -> 13f to 0.55f
-                            else -> 5f to 0.55f
-                        }
-                        val sizePx = min(maxV * vmin, 0.86f * w / (row.chars.toFloat() * k))
-                        val rowMod = when (card.layout) {
-                            DpLayout.LADDER -> Modifier.offset { IntOffset(((r - (card.rows.size - 1) / 2f) * 5f * vmin).roundToInt(), 0) }
-                            DpLayout.STAIR -> Modifier.offset { IntOffset((r * 6f * vmin).roundToInt(), 0) }
-                            DpLayout.SPLIT -> Modifier.offset { IntOffset(((if (r % 2 == 0) -1 else 1) * 4f * vmin).roundToInt(), 0) }
-                            DpLayout.SIDE -> if (row.tier == 0) Modifier.offset { IntOffset((6f * vmin).roundToInt(), 0) } else Modifier
-                            else -> Modifier
-                        }
-                        Row(
-                            modifier = rowMod,
-                            horizontalArrangement = Arrangement.spacedBy(with(density) { (sizePx * 0.26f).toDp() }),
-                        ) {
-                            for (i in row.from..row.to) {
-                                val word = model.words[i]
-                                val mo = track.motion[i]
-                                val indic = DotK.isIndic(word.text)
-                                val style = TextStyle(
-                                    fontFamily = fontFamily,
-                                    fontWeight = if (row.tier == 0 || row.heavy) FontWeight.Black else FontWeight.Bold,
-                                    fontSize = with(density) { sizePx.toSp() },
-                                    letterSpacing = if (indic) 0.em else if (row.tier == 2) 0.12.em else (-0.02).em,
-                                    color = when {
-                                        i == card.hero -> accent
-                                        row.tier == 2 -> ink.copy(alpha = ink.alpha * 0.7f)
-                                        else -> ink
-                                    },
-                                    shadow = if (i == active) Shadow(accent.copy(alpha = 0.55f), Offset.Zero, sizePx * 0.4f) else null,
-                                )
-                                Text(
-                                    text = if (row.tier == 2 && !indic) word.text.uppercase() else word.text,
-                                    style = style,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    modifier = Modifier.graphicsLayer {
-                                        val p = clamp01((time.doubleValue - (word.start - mo.lead)) / mo.dur)
-                                        if (i > active && p <= 0.0) {
-                                            alpha = 0f
-                                        } else {
-                                            applyEntrance(mo.entrance, p, mo.dir, sizePx, density.density)
-                                            if (i < active) alpha *= 0.9f
+                    if (mood.halftone) {
+                        Box(
+                            Modifier.fillMaxSize().drawWithCache {
+                                val step = 3.2f * vmin
+                                val r = 0.3f * vmin
+                                onDrawBehind {
+                                    var y = step / 2
+                                    while (y < size.height) {
+                                        var x = step / 2
+                                        while (x < size.width) {
+                                            val dx = (x - size.width / 2) / (size.width / 2)
+                                            val dy = (y - size.height / 2) / (size.height / 2)
+                                            if (dx * dx + dy * dy > 0.2f) drawCircle(accent.copy(alpha = 0.08f), r, Offset(x, y))
+                                            x += step
                                         }
-                                    },
-                                )
-                            }
+                                        y += step
+                                    }
+                                }
+                            },
+                        )
+                    }
+                    val ghostText = model.words[card.ghost].text
+                    val ghostIndic = DotK.isIndic(ghostText)
+                    val ghostShown = if (mood.upper && !ghostIndic) ghostText.uppercase() else ghostText
+                    val gk = if (mood.condensed) 0.5f else 0.66f
+                    val ghostSize = min(44f * vmin, 1.2f * w / (DotK.glyphUnits(ghostText).toFloat() * gk))
+                    Text(
+                        text = ghostShown,
+                        style = TextStyle(
+                            fontFamily = moodFont,
+                            fontWeight = mood.heavy,
+                            fontSize = with(density) { ghostSize.toSp() },
+                            letterSpacing = if (ghostIndic) 0.em else (-0.03).em,
+                            color = ink.copy(alpha = 0.1f),
+                            drawStyle = Stroke(width = 2f * density.density),
+                        ),
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .graphicsLayer {
+                                translationX = when (card.align) { 0 -> 0.22f; 2 -> -0.22f; else -> 0f } * ghostSize * 0.66f *
+                                    ghostShown.length
+                            },
+                    )
+                }
+
+                // mid: the outline echo of the card
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            translationX = (-DotK.cameraAt(track, time.doubleValue).x * 1.6 * vw).toFloat()
+                            alpha = idleAlpha(model, active, time.doubleValue, 0f)
+                        },
+                ) {
+                    KineticCard(model, card, active, true, false, time, ink, accent, moodFont, vmin, vw, vh, w)
+                }
+
+                // front: the card that was just cut flies out, the new one whips in
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = idleAlpha(model, active, time.doubleValue, 0.25f) },
+                ) {
+                    if (leaving && prevCard != null) {
+                        val dirOut = track.motion[prevCard.from].dir
+                        Box(
+                            Modifier.fillMaxSize().graphicsLayer {
+                                val p = EASE_CARD_OUT.transform(clamp01((time.doubleValue - cardT0) / 0.09).toFloat())
+                                alpha = 1f - p
+                                translationX = dirOut * -5f * vw * p
+                                val s = 1f - 0.03f * p
+                                scaleX = s; scaleY = s
+                                if (p > 0.02f && Build.VERSION.SDK_INT >= 31) renderEffect = BlurEffect(4f * p, 4f * p)
+                            },
+                        ) {
+                            KineticCard(model, prevCard, prevCard.to + 1, false, true, time, ink, accent, moodFont, vmin, vw, vh, w)
                         }
                     }
+                    val dirIn = track.motion[card.from].dir
+                    Box(
+                        Modifier.fillMaxSize().graphicsLayer {
+                            if (card.whip) {
+                                val p = EASE_EXPO.transform(clamp01((time.doubleValue - cardT0) / 0.11).toFloat())
+                                translationX = dirIn * 6f * vw * (1f - p)
+                            }
+                        },
+                    ) {
+                        KineticCard(model, card, active, false, false, time, ink, accent, moodFont, vmin, vw, vh, w)
+                    }
                 }
+            }
+        }
+    }
+}
+
+/** A long gap with nothing sung: the front card steps back to `rest` (kl-edit.is-idle). */
+private fun idleAlpha(model: DpModel, active: Int, t: Double, rest: Float): Float {
+    if (active < 0) return 1f
+    val words = model.words
+    val nextStart = if (active + 1 < words.size) words[active + 1].start else Double.POSITIVE_INFINITY
+    if (!(t > words[active].end + 1.2 && nextStart - t > 1.5)) return 1f
+    val f = clamp01((t - (words[active].end + 1.2)) / 0.5).toFloat()
+    return 1f - (1f - rest) * f
+}
+
+@Composable
+private fun KineticCard(
+    model: DpModel, card: DpCard, active: Int, echo: Boolean, out: Boolean, time: DoubleState,
+    ink: Color, accent: Color, family: FontFamily, vmin: Float, vw: Float, vh: Float, wPx: Float,
+) {
+    val density = LocalDensity.current
+    val mood = model.mood
+    val words = model.words
+    val track = model.track
+    val split = card.layout == DpLayout.SPLIT
+    val sidePad = 11f * vw
+    val colAlign = when (card.align) {
+        0 -> Alignment.Start
+        2 -> Alignment.End
+        else -> Alignment.CenterHorizontally
+    }
+    val k = if (mood.condensed) 0.5f else 0.66f
+    val pastAlpha = if (mood.id == DotMoodId.ROMANTIC) 0.62f else 0.5f
+
+    @Composable
+    fun Word(i: Int, row: DpRow, sizePx: Float, vertical: Boolean) {
+        val word = words[i]
+        val mo = track.motion[i]
+        val indic = DotK.isIndic(word.text)
+        val isHero = i == card.hero
+        val upper = mood.upper && !indic
+        val shown = if (upper) word.text.uppercase() else word.text
+        val heroColor = accent
+        val baseColor = when {
+            row.tier == 2 -> ink.copy(alpha = ink.alpha * 0.7f)
+            else -> ink.copy(alpha = ink.alpha * 0.96f)
+        }
+        val style = TextStyle(
+            fontFamily = family,
+            fontWeight = if (row.tier == 0 || row.heavy) mood.heavy else mood.weight,
+            fontStyle = if (mood.italic && !indic) FontStyle.Italic else FontStyle.Normal,
+            fontSize = with(density) { sizePx.toSp() },
+            letterSpacing = when {
+                indic -> 0.em
+                row.tier == 2 -> 0.08.em
+                else -> mood.tracking.em
+            },
+            color = when {
+                echo -> if (isHero) heroColor else ink.copy(alpha = 0.9f)
+                isHero -> heroColor
+                else -> baseColor
+            },
+            drawStyle = if (echo) Stroke(width = 1f * density.density) else null,
+            shadow = if (!echo && isHero && mood.glow) Shadow(heroColor.copy(alpha = 0.55f), Offset.Zero, sizePx * 0.35f) else null,
+        )
+        val held = isHero && mo.hold > 0
+        val originX = when (card.align) { 0 -> 0f; 2 -> 1f; else -> 0.5f }
+
+        // outer layer: visibility and the hero's swell
+        Box(
+            Modifier
+                .graphicsLayer {
+                    val t = time.doubleValue
+                    val arrive = words[i].start - mo.lead
+                    if (i > active || (!out && t < arrive && i == active)) {
+                        alpha = 0f
+                    } else {
+                        val past = if (out) true else i < active
+                        alpha = if (past) pastAlpha else 1f
+                    }
+                    if (held && i <= active) {
+                        transformOrigin = TransformOrigin(originX, 0.6f)
+                        val s = if (!out && i == active) 1f + 0.08f * EASE_SETTLE.transform(clamp01((t - word.start) / mo.hold).toFloat()) else 1.08f
+                        scaleX = s; scaleY = s
+                    }
+                }
+                .then(
+                    if (!echo && isHero) Modifier.drawBehind {
+                        // the accent bar grows under the hero word as it is sung
+                        val t = time.doubleValue
+                        val p = clamp01((t - (word.start - mo.lead)) / 0.2)
+                        if (i <= active && p > 0) {
+                            val bar = size.height * 0.09f
+                            val grow = (1.0 - (1 - p).pow(4)).toFloat()
+                            val left = -size.height * 0.06f
+                            val full = size.width + size.height * 0.12f
+                            drawRect(
+                                color = heroColor,
+                                topLeft = Offset(left, size.height - bar - size.height * 0.02f),
+                                size = androidx.compose.ui.geometry.Size(full * grow, bar),
+                            )
+                        }
+                    } else Modifier,
+                ),
+        ) {
+            // inner layer: the entrance, and the sung word brightening as it is sung
+            Text(
+                text = shown,
+                style = style,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.graphicsLayer {
+                    if (echo || out) return@graphicsLayer
+                    val t = time.doubleValue
+                    if (i == active) {
+                        val p = clamp01((t - (word.start - mo.lead)) / mo.dur)
+                        transformOrigin = TransformOrigin(0.5f, 0.6f)
+                        applyEntrance(mo.entrance, p, mo.dir, sizePx, density.density)
+                        val prog = clamp01((t - word.start) / max(word.end - word.start, 0.05))
+                        if (!isHero) alpha *= (0.45f + 0.55f * prog.toFloat())
+                    }
+                },
+            )
+        }
+    }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                if (echo) {
+                    translationX = 0.9f * vmin
+                    translationY = 0.9f * vmin
+                    alpha = 0.22f
+                }
+                if (card.tilt) rotationZ = -3f
+                translationY += when (card.shift) { 0 -> -6f * vh; 2 -> 6f * vh; else -> 0f }
+            },
+    ) {
+        val rows = card.rows
+        // side layout: the hero word stands vertical at the edge, the other rows stay where they are
+        val sideHero = if (card.layout == DpLayout.SIDE) rows.firstOrNull { it.tier == 0 } else null
+        Column(
+            Modifier
+                .fillMaxSize()
+                .padding(
+                    horizontal = with(density) { sidePad.toDp() },
+                    vertical = if (split) with(density) { (16f * vh).toDp() } else 0.dp,
+                ),
+            horizontalAlignment = colAlign,
+            verticalArrangement = if (split) Arrangement.SpaceBetween else Arrangement.spacedBy(
+                with(density) { (0.6f * vmin).toDp() }, Alignment.CenterVertically,
+            ),
+        ) {
+            rows.forEachIndexed { r, row ->
+                if (row === sideHero) return@forEachIndexed
+                val cap = when {
+                    row.tier == 0 && card.layout == DpLayout.HERO -> 34f
+                    row.tier == 0 -> 24f
+                    row.tier == 1 -> 13f
+                    else -> 5.5f
+                } * vmin
+                val sizePx = min(cap, 0.7f * wPx / (row.chars.toFloat() * k))
+                val ladder = when {
+                    card.layout == DpLayout.LADDER && card.align == 2 ->
+                        Modifier.padding(end = with(density) { (r * 4f * vw).toDp() })
+                    card.layout == DpLayout.LADDER ->
+                        Modifier.padding(start = with(density) { (r * 4f * vw).toDp() })
+                    else -> Modifier
+                }
+                val stair = if (card.layout == DpLayout.STAIR) {
+                    Modifier.offset { IntOffset((((r - (rows.size - 1) / 2f) * 5f * vw)).roundToInt(), 0) }
+                } else Modifier
+                val splitSide = if (split) {
+                    if (r < rows.size / 2f) Alignment.Start else Alignment.End
+                } else null
+                val place = if (splitSide != null) Modifier.align(splitSide) else Modifier
+                Row(
+                    modifier = place.then(ladder).then(stair),
+                    horizontalArrangement = Arrangement.spacedBy(with(density) { (sizePx * 0.28f).toDp() }),
+                ) {
+                    for (i in row.from..row.to) Word(i, row, sizePx, false)
+                }
+            }
+        }
+        if (sideHero != null) {
+            val sizePx = min(18f * vmin, 0.8f * (vh * 100f) / (sideHero.chars.toFloat() * k))
+            val flip = card.align == 2
+            Row(
+                modifier = Modifier
+                    .align(if (flip) Alignment.CenterStart else Alignment.CenterEnd)
+                    .padding(horizontal = with(density) { (6f * vw).toDp() })
+                    .verticalText(flip),
+                horizontalArrangement = Arrangement.spacedBy(with(density) { (sizePx * 0.28f).toDp() }),
+            ) {
+                for (i in sideHero.from..sideHero.to) Word(i, sideHero, sizePx, true)
             }
         }
     }

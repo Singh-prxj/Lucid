@@ -369,6 +369,7 @@ private fun MockArtwork(style: MockupStyle, isPortrait: Boolean, modifier: Modif
         // The real clover is a four-petal squircle; a heavily rounded square reads the same at
         // mockup scale without duplicating the shape maths.
         PlayerArtworkStyle.CLOVER -> RoundedCornerShape(42)
+        PlayerArtworkStyle.CASSETTE -> RoundedCornerShape(10.dp)
     }
     Box(
         modifier = modifier

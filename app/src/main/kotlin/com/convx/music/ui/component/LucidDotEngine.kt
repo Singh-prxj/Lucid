@@ -63,6 +63,14 @@ class DpTrack(
     val cardOf: IntArray,
     val cards: List<DpCard>,
     val motion: List<DpMotion>,
+    val amount: Double = 1.0,
+)
+
+/** Per-mood choices: how much the camera moves, and the entrance / layout pools to stay inside. */
+class DotOptions(
+    val amount: Double = 1.0,
+    val entrances: List<DpEntrance>? = null,
+    val layouts: List<DpLayout>? = null,
 )
 
 object DotK {
@@ -315,7 +323,8 @@ object DotK {
         return rows
     }
 
-    fun buildTrack(words: List<DpWord>): DpTrack {
+    fun buildTrack(words: List<DpWord>, opt: DotOptions = DotOptions()): DpTrack {
+        val amount = if (opt.amount.isNaN()) 1.0 else clamp(opt.amount, 0.0, 1.0)
         val n = words.size
         val start = DoubleArray(n)
         val gap = DoubleArray(n)
@@ -327,7 +336,7 @@ object DotK {
         val cardOf = IntArray(n)
         val cards = ArrayList<DpCard>()
         val motion = ArrayList<DpMotion>()
-        if (n == 0) return DpTrack(0, start, gap, energy, vel, nudge, phase, accent, cardOf, cards, motion)
+        if (n == 0) return DpTrack(0, start, gap, energy, vel, nudge, phase, accent, cardOf, cards, motion, amount)
 
         for (i in 0 until n) {
             start[i] = words[i].start
@@ -438,12 +447,21 @@ object DotK {
             if (count >= 4) candidates += DpLayout.SPLIT
             if (hero >= 0 && count >= 3 && glyphUnits(words[hero].text) <= 10) candidates += DpLayout.SIDE
 
+            val preferred = opt.layouts?.takeIf { it.isNotEmpty() }
             val layout: DpLayout
-            if (hero >= 0 && count <= 2 && !recentLayouts.contains(DpLayout.HERO)) {
+            if (hero >= 0 && count <= 2 && !recentLayouts.contains(DpLayout.HERO) &&
+                (preferred == null || preferred.contains(DpLayout.HERO))
+            ) {
                 layout = DpLayout.HERO
             } else {
                 val pool = candidates.filter { !recentLayouts.contains(it) }
-                val effective = if (pool.isNotEmpty()) pool else candidates
+                var effective = if (pool.isNotEmpty()) pool else candidates
+                if (preferred != null) {
+                    // stay inside the mood's layouts, repeating one rather than leaving them
+                    val fresh = effective.filter { preferred.contains(it) }
+                    val any = candidates.filter { preferred.contains(it) }
+                    if (fresh.isNotEmpty()) effective = fresh else if (any.isNotEmpty()) effective = any
+                }
                 layout = effective[(h % effective.size).toInt()]
             }
             recentLayouts += layout
@@ -515,7 +533,8 @@ object DotK {
             } else if (e < 0.3) {
                 entrance = DpEntrance.SOFT
             } else {
-                val basePool = if (dd < 0.16 || e > 0.75) listOf(DpEntrance.CUT, DpEntrance.STRETCH, DpEntrance.ZOOM)
+                val basePool = if (!opt.entrances.isNullOrEmpty()) opt.entrances
+                else if (dd < 0.16 || e > 0.75) listOf(DpEntrance.CUT, DpEntrance.STRETCH, DpEntrance.ZOOM)
                 else if (i == card.from) listOf(DpEntrance.SLAM, DpEntrance.DROP, DpEntrance.ZOOM)
                 else listOf(DpEntrance.PUNCH, DpEntrance.RISE, DpEntrance.SLAM, DpEntrance.DROP, DpEntrance.SKEW, DpEntrance.FLIP, DpEntrance.STRETCH)
                 var pool = basePool.filter { it != prev }
@@ -537,7 +556,7 @@ object DotK {
                 if (i == card.hero && dur >= 0.6) min(dur, gap[i]) else 0.0,
             )
         }
-        return DpTrack(n, start, gap, energy, vel, nudge, phase, accent, cardOf, cards, motion)
+        return DpTrack(n, start, gap, energy, vel, nudge, phase, accent, cardOf, cards, motion, amount)
     }
 
     private class Loc(val i: Int, val u: Double, val phi: Double)
@@ -602,7 +621,26 @@ object DotK {
                 DpMove.DUTCH -> { roll = (if (c.align == 2) -1 else 1) * 2.5 * ease; scale = 1 + PUSH * p + KICK * kick }
             }
         }
-        return Cam(x, y, tilt, roll, scale)
+        val a = t.amount
+        if (a >= 0.5 && i >= 0) {
+            val c = t.cards[t.cardOf[i]]
+            if (c.hero >= 0 && time >= t.start[c.hero] && t.energy[c.hero] >= 0.75) {
+                val dt = time - t.start[c.hero]
+                val sh = exp(-dt / 0.1)
+                x += 0.05 * sh * sin(dt * 70)
+                y += 0.3 * sh * sin(dt * 53)
+            }
+        }
+        return Cam(x * a, y * a, tilt * a, roll * a, 1 + (scale - 1) * a)
+    }
+
+    /** A camera hit taken from the words alone, 0..1: a full hit when a card's hero lands, a lighter one at each cut. */
+    fun wordHit(t: DpTrack, time: Double): Double {
+        if (t.n == 0 || time < t.start[0]) return 0.0
+        val c = t.cards[t.cardOf[locate(t, time).i]]
+        val cut = CUT_HIT * t.energy[c.from] * exp(-max(0.0, time - c.start) / KICK_TAU)
+        val hero = if (c.hero >= 0 && time >= t.start[c.hero]) exp(-(time - t.start[c.hero]) / KICK_TAU) else 0.0
+        return max(cut, hero)
     }
 
     // ---------------------------------------------------------------- cascade cube

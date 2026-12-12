@@ -266,6 +266,7 @@
     <string name="player_theme_card">Card</string>
     <string name="player_theme_vinyl">Vinyl</string>
     <string name="player_theme_clover">Clover</string>
+    <string name="player_theme_cassette">Cassette</string>
     <string name="player_theme_static">Static color</string>
     <string name="player_theme_custom_gradient">Custom gradient</string>
     <string name="player_theme_static_color">Background color</string>
