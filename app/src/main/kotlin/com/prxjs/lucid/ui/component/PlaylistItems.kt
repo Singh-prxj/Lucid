@@ -91,8 +91,11 @@ fun PlaylistListItem(
     badges: @Composable RowScope.() -> Unit = {
         val localPlaylistSongDataSource = koinInject<LocalPlaylistSongDataSource>()
 
+        // Follow the playlist's songs, so songs added or synced after the tile first appeared still count.
         val songs by produceState<List<Song>>(initialValue = emptyList(), playlist.id) {
-            value = localPlaylistSongDataSource.loadSongs(playlist.id).map { it.song }
+            localPlaylistSongDataSource.observeSongs(playlist.id).collect { list ->
+                value = list.map { it.song }
+            }
         }
 
         val allDownloads = LocalDownloads.current
@@ -195,8 +198,11 @@ fun PlaylistGridItem(
     badges: @Composable RowScope.() -> Unit = {
         val localPlaylistSongDataSource = koinInject<LocalPlaylistSongDataSource>()
 
+        // Follow the playlist's songs, so songs added or synced after the tile first appeared still count.
         val songs by produceState<List<Song>>(initialValue = emptyList(), playlist.id) {
-            value = localPlaylistSongDataSource.loadSongs(playlist.id).map { it.song }
+            localPlaylistSongDataSource.observeSongs(playlist.id).collect { list ->
+                value = list.map { it.song }
+            }
         }
 
         val allDownloads = LocalDownloads.current

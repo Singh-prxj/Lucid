@@ -188,10 +188,9 @@ fun AlbumListItem(
     badges: @Composable RowScope.() -> Unit = {
         val database = LocalDatabase.current.get()
 
+        // Follow the album's songs instead of reading them once, so the download badge stays current.
         val songs by produceState<List<Song>>(initialValue = emptyList(), album.id) {
-            withContext(Dispatchers.IO) {
-                value = database.albumSongs(album.id).first()
-            }
+            database.albumSongs(album.id).collect { value = it }
         }
 
         val allDownloads = LocalDownloads.current
@@ -266,10 +265,9 @@ fun AlbumGridItem(
     badges: @Composable RowScope.() -> Unit = {
         val database = LocalDatabase.current.get()
 
+        // Follow the album's songs instead of reading them once, so the download badge stays current.
         val songs by produceState<List<Song>>(initialValue = emptyList(), album.id) {
-            withContext(Dispatchers.IO) {
-                value = database.albumSongs(album.id).first()
-            }
+            database.albumSongs(album.id).collect { value = it }
         }
 
         val allDownloads = LocalDownloads.current

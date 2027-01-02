@@ -154,7 +154,10 @@ fun FrostedTopBar(
         modifier = modifier
             .fillMaxWidth()
             .then(
-                if (reduceDynamicBlur) Modifier.background(com.prxjs.lucid.ui.theme.GlassTintTokens.baseSurfaceColor(isDark))
+                // The solid bar takes the page's own colour, so on a black page it is black and not a grey band.
+                if (reduceDynamicBlur) Modifier.background(
+                    AppTheme.colorScheme.background.let { if (it.luminance() < 0.03f) Color.Black else it },
+                )
                 else Modifier,
             ),
     ) {
