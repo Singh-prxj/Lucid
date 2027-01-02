@@ -1395,7 +1395,7 @@ fun Queue(
                                             ) {
                                                 SymbolIcon(symbol = sf("text.badge.plus"), contentDescription = null, tint = Color.Black)
                                             }
-                                        } else {
+                                        } else if (dismissBoxState.dismissDirection == SwipeToDismissBoxValue.EndToStart) {
                                             Box(
                                                 Modifier
                                                     .fillMaxSize()
